@@ -3,6 +3,8 @@ import type { ExtensionMessage } from './types';
 const frame = document.getElementById('lens-frame') as HTMLIFrameElement | null;
 const statusEl = document.getElementById('status');
 
+let lastSubmittedDataUrl: string | undefined;
+
 function clearBadge(): void {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     const tabId = tabs[0]?.id;
@@ -14,6 +16,8 @@ function clearBadge(): void {
 
 async function submitImageToFrame(dataUrl: string | undefined): Promise<void> {
   if (!dataUrl || !frame || !statusEl) return;
+  if (dataUrl === lastSubmittedDataUrl) return;
+  lastSubmittedDataUrl = dataUrl;
 
   statusEl.style.height = 'auto';
   statusEl.style.padding = '8px 12px';
@@ -53,6 +57,12 @@ async function submitImageToFrame(dataUrl: string | undefined): Promise<void> {
 
 chrome.storage.local.get('croppedDataUrl', (result: { croppedDataUrl?: string }) => {
   void submitImageToFrame(result.croppedDataUrl);
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes.croppedDataUrl?.newValue) {
+    void submitImageToFrame(changes.croppedDataUrl.newValue as string);
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg: ExtensionMessage) => {
