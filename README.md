@@ -1,5 +1,5 @@
 top secret. I suppose.
 
 <p align="left">
-  <img src="./assets/circh-footer.gif" alt="Circh README GIF" width="300" />
+  <img src="assets/re-zero-beatrice.gif" alt="Re:Zero Beatrice GIF" width="220" />
 </p>
