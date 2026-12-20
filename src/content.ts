@@ -31,15 +31,28 @@ interface CirchWindowState {
   __circhHudBound?: boolean;
   __circhHudDocked?: boolean;
   __circhLastSubmitted?: string;
+  __circhPendingCaptureTimer?: number;
 }
 
 const hudState = window as unknown as CirchWindowState;
 
+function hideHud(): void {
+  const host = document.getElementById(HUD_HOST_ID) as HTMLDivElement | null;
+  if (host) host.style.display = 'none';
+}
+
+function clearPendingCaptureTimer(): void {
+  if (hudState.__circhPendingCaptureTimer !== undefined) {
+    window.clearTimeout(hudState.__circhPendingCaptureTimer);
+    hudState.__circhPendingCaptureTimer = undefined;
+  }
+}
+
 function setHudDocked(docked: boolean): void {
   hudState.__circhHudDocked = docked;
-  const host = document.getElementById(HUD_HOST_ID) as HTMLDivElement | null;
-  if (host && docked) {
-    host.style.display = 'none';
+  if (docked) {
+    clearPendingCaptureTimer();
+    hideHud();
   }
 }
 
@@ -168,7 +181,6 @@ function ensureHud(): {
   const closeBtn = shadow.getElementById('close') as HTMLButtonElement;
 
   frame.addEventListener('load', () => {
-    // Ignore the initial blank frame before any search/upload runs.
     if (!frame.src && !hudState.__circhLastSubmitted) return;
     toggleLoading(shadow, false);
     if (statusText.textContent?.includes('Uploading') || statusText.textContent?.includes('Searching')) {
@@ -232,7 +244,8 @@ function ensureHud(): {
   });
 
   closeBtn.addEventListener('click', () => {
-    host!.style.display = 'none';
+    clearPendingCaptureTimer();
+    hideHud();
   });
 
   return {
@@ -242,8 +255,9 @@ function ensureHud(): {
     openHud: (loadingText) => {
       if (hudState.__circhHudDocked) return;
       host!.style.display = 'flex';
+      const st = shadow.getElementById('status-text') as HTMLSpanElement;
       if (loadingText) {
-        statusText.textContent = loadingText;
+        st.textContent = loadingText;
         toggleLoading(shadow, true, loadingText);
       }
     },
@@ -311,6 +325,7 @@ async function postToFrame(shadow: ShadowRoot, dataUrl: string): Promise<void> {
 
 function handleIncomingDataUrl(dataUrl: string): void {
   if (!dataUrl) return;
+  clearPendingCaptureTimer();
   const hud = ensureHud();
   if (!hudState.__circhHudDocked) {
     hud.openHud('Getting Google Lens results...');
@@ -322,7 +337,12 @@ if (!hudState.__circhHudBound) {
   hudState.__circhHudBound = true;
 
   chrome.runtime.onMessage.addListener((msg: ExtensionMessage) => {
-    if (msg.action === 'UPDATE_LENS' && msg.dataUrl) {
+    if (msg.action === 'HUD_SHOW') {
+      clearPendingCaptureTimer();
+      if (!hudState.__circhHudDocked) {
+        ensureHud().openHud('Getting Google Lens results...');
+      }
+    } else if (msg.action === 'UPDATE_LENS' && msg.dataUrl) {
       handleIncomingDataUrl(msg.dataUrl);
     } else if (msg.action === 'HUD_DOCKED') {
       setHudDocked(true);
@@ -338,6 +358,9 @@ if (!hudState.__circhHudBound) {
 
 (() => {
   if (document.getElementById('circh-overlay')) return;
+
+  clearPendingCaptureTimer();
+  hideHud();
 
   const canvas: HTMLCanvasElement = document.createElement('canvas');
   canvas.id = 'circh-overlay';
@@ -372,12 +395,13 @@ if (!hudState.__circhHudBound) {
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'Escape') {
       cleanup();
-      const host = document.getElementById(HUD_HOST_ID) as HTMLDivElement | null;
-      if (host) host.style.display = 'none';
+      clearPendingCaptureTimer();
+      hideHud();
     }
   };
 
   canvas.addEventListener('mousedown', (e: MouseEvent) => {
+    hideHud();
     drawing = true;
     points = [{ x: e.clientX, y: e.clientY }];
     ctx.beginPath();
@@ -415,8 +439,14 @@ if (!hudState.__circhHudBound) {
     if (maxX - minX < 10 || maxY - minY < 10) return;
 
     setHudDocked(false);
-    const hud = ensureHud();
-    hud.openHud('Capturing selection...');
+    hideHud();
+
+    hudState.__circhPendingCaptureTimer = window.setTimeout(() => {
+      hudState.__circhPendingCaptureTimer = undefined;
+      if (!hudState.__circhHudDocked) {
+        ensureHud().openHud('Getting Google Lens results...');
+      }
+    }, 1500);
 
     const msg: ExtensionMessage = {
       action: 'CAPTURE_AND_SEARCH',
