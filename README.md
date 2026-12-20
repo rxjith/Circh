@@ -1,2 +1,5 @@
 top secret. I suppose.
-<div class="tenor-gif-embed" data-postid="2659405408562894519" data-share-method="host" data-aspect-ratio="0.957831" data-width="100%"><a href="https://tenor.com/view/re-zero-beatrice-betty-beako-anime-gif-2659405408562894519">Re Zero Beatrice GIF</a>from <a href="https://tenor.com/search/re+zero-gifs">Re Zero GIFs</a></div> <script type="text/javascript" async src="https://tenor.com/embed.js"></script>
+
+<p align="left">
+  <img src="./assets/circh-footer.gif" alt="Circh README GIF" width="220" />
+</p>
