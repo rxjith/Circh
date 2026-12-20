@@ -68,22 +68,29 @@ import type { ExtensionMessage, Point } from './types';
     const maxX = Math.min(window.innerWidth, Math.max(...xs));
     const maxY = Math.min(window.innerHeight, Math.max(...ys));
 
+    const lasso = points.slice();
+
+    canvas.style.display = 'none';
     cleanup();
 
     if (maxX - minX < 10 || maxY - minY < 10) return;
 
+    const msg: ExtensionMessage = {
+      action: 'CAPTURE_AND_SEARCH',
+      rect: {
+        x: minX,
+        y: minY,
+        width: maxX - minX,
+        height: maxY - minY,
+        dpr: window.devicePixelRatio || 1,
+        lasso,
+      },
+    };
+
     requestAnimationFrame(() => {
-      const msg: ExtensionMessage = {
-        action: 'CAPTURE_AND_SEARCH',
-        rect: {
-          x: minX,
-          y: minY,
-          width: maxX - minX,
-          height: maxY - minY,
-          dpr: window.devicePixelRatio || 1,
-        },
-      };
-      chrome.runtime.sendMessage(msg);
+      requestAnimationFrame(() => {
+        chrome.runtime.sendMessage(msg).catch(() => {});
+      });
     });
   });
 
