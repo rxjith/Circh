@@ -1,0 +1,94 @@
+import type { CropRect, ExtensionMessage } from './types';
+
+async function triggerOverlay(tab: chrome.tabs.Tab | undefined): Promise<void> {
+  if (!tab?.id) return;
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    files: ['content.js'],
+  });
+}
+
+async function setBadge(tabId: number, text: string, color = '#4285f4'): Promise<void> {
+  try {
+    await chrome.action.setBadgeText({ tabId, text });
+    if (text) {
+      await chrome.action.setBadgeBackgroundColor({ tabId, color });
+    }
+  } catch {
+    // Ignore if badge API isn't available in the current context.
+  }
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  if (tab.id !== undefined) {
+    void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  }
+  void triggerOverlay(tab);
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  console.log('Circh command fired:', command);
+  if (command === 'start-circle') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await triggerOverlay(tab);
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender) => {
+  if (msg.action === 'CAPTURE_AND_SEARCH' && sender.tab) {
+    void handleCapture(msg.rect, sender.tab);
+    return true;
+  }
+  return false;
+});
+
+async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void> {
+  if (!tab.id) return;
+
+  try {
+    await chrome.storage.local.set({ lensLoading: true });
+    await setBadge(tab.id, '...', '#8ab4f8');
+
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const fullBlob = await (await fetch(dataUrl)).blob();
+    const bitmap = await createImageBitmap(fullBlob);
+
+    const sx = Math.max(0, Math.round(rect.x * rect.dpr));
+    const sy = Math.max(0, Math.round(rect.y * rect.dpr));
+    const sw = Math.max(1, Math.round(rect.width * rect.dpr));
+    const sh = Math.max(1, Math.round(rect.height * rect.dpr));
+
+    const offscreen = new OffscreenCanvas(sw, sh);
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) throw new Error('Could not initialize OffscreenCanvas 2D context');
+
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+    bitmap.close();
+
+    const croppedBlob = await offscreen.convertToBlob({ type: 'image/png' });
+
+    const arrayBuffer = await croppedBlob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const croppedDataUrl = `data:image/png;base64,${btoa(binary)}`;
+
+    await chrome.storage.local.set({ croppedDataUrl, lensLoading: false });
+
+    try {
+      await chrome.sidePanel.open({ tabId: tab.id });
+      await setBadge(tab.id, '');
+    } catch {
+      await setBadge(tab.id, '1', '#4285f4');
+    }
+
+    const updateMsg: ExtensionMessage = { action: 'UPDATE_LENS', dataUrl: croppedDataUrl };
+    chrome.runtime.sendMessage(updateMsg).catch(() => {});
+  } catch (err) {
+    await chrome.storage.local.set({ lensLoading: false }).catch(() => {});
+    await setBadge(tab.id, '!', '#ea4335');
+    console.error('Circh capture failed:', err);
+  }
+}

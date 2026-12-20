@@ -1,0 +1,16 @@
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpr: number;
+}
+
+export type ExtensionMessage =
+  | { action: 'CAPTURE_AND_SEARCH'; rect: CropRect }
+  | { action: 'UPDATE_LENS'; dataUrl: string };

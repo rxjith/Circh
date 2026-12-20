@@ -1,16 +1,25 @@
 {
   "name": "circh",
   "version": "1.0.0",
-  "description": "top secret. I suppose. <div class=\"tenor-gif-embed\" data-postid=\"2659405408562894519\" data-share-method=\"host\" data-aspect-ratio=\"0.957831\" data-width=\"100%\"><a href=\"https://tenor.com/view/re-zero-beatrice-betty-beako-anime-gif-2659405408562894519\">Re Zero Beatrice GIF</a>from <a href=\"https://tenor.com/search/re+zero-gifs\">Re Zero GIFs</a></div> <script type=\"text/javascript\" async src=\"https://tenor.com/embed.js\"></script>",
-  "main": "index.js",
+  "private": true,
+  "type": "module",
+  "description": "top secret. I suppose.",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "dev": "vite build --watch"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "typescript",
+    "vite"
+  ],
+  "author": "rxjith",
   "license": "ISC",
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }
