@@ -9,6 +9,7 @@ export interface CropRect {
   width: number;
   height: number;
   dpr: number;
+  lasso?: Point[];
 }
 
 export type ExtensionMessage =
