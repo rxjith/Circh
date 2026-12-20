@@ -15,7 +15,7 @@ async function setBadge(tabId: number, text: string, color = '#4285f4'): Promise
       await chrome.action.setBadgeBackgroundColor({ tabId, color });
     }
   } catch {
-    // Ignore if badge API isn't available in the current context.
+
   }
 }
 
@@ -66,6 +66,10 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+
+    const showMsg: ExtensionMessage = { action: 'HUD_SHOW' };
+    chrome.tabs.sendMessage(tab.id, showMsg).catch(() => {});
+
     const fullBlob = await (await fetch(dataUrl)).blob();
     const bitmap = await createImageBitmap(fullBlob);
 
@@ -139,6 +143,7 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
   } catch (err) {
     await chrome.storage.local.set({ lensLoading: false }).catch(() => {});
     await setBadge(tab.id, '!', '#ea4335');
+    chrome.tabs.sendMessage(tab.id, { action: 'HUD_SHOW' } as ExtensionMessage).catch(() => {});
     console.error('Circh capture failed:', err);
   }
 }
