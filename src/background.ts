@@ -49,6 +49,8 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
     await chrome.storage.local.set({ lensLoading: true });
     await setBadge(tab.id, '...', '#8ab4f8');
 
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     const fullBlob = await (await fetch(dataUrl)).blob();
     const bitmap = await createImageBitmap(fullBlob);
@@ -64,6 +66,46 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
 
     ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
     bitmap.close();
+
+    if (rect.lasso && rect.lasso.length >= 3) {
+      const mask = new OffscreenCanvas(sw, sh);
+      const mctx = mask.getContext('2d');
+      if (mctx) {
+        mctx.save();
+        mctx.fillStyle = '#000000';
+        mctx.filter = 'blur(6px)';
+        mctx.beginPath();
+        rect.lasso.forEach((pt, i) => {
+          const mx = (pt.x - rect.x) * rect.dpr;
+          const my = (pt.y - rect.y) * rect.dpr;
+          if (i === 0) mctx.moveTo(mx, my);
+          else mctx.lineTo(mx, my);
+        });
+        mctx.closePath();
+        mctx.fill();
+        mctx.restore();
+
+        const composited = new OffscreenCanvas(sw, sh);
+        const cctx = composited.getContext('2d');
+        if (cctx) {
+          cctx.fillStyle = '#1d2021';
+          cctx.fillRect(0, 0, sw, sh);
+
+          const cutout = new OffscreenCanvas(sw, sh);
+          const cutCtx = cutout.getContext('2d');
+          if (cutCtx) {
+            cutCtx.drawImage(offscreen, 0, 0);
+            cutCtx.globalCompositeOperation = 'destination-in';
+            cutCtx.drawImage(mask, 0, 0);
+            cctx.drawImage(cutout, 0, 0);
+          }
+
+          ctx.globalCompositeOperation = 'copy';
+          ctx.drawImage(composited, 0, 0);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
+    }
 
     const croppedBlob = await offscreen.convertToBlob({ type: 'image/png' });
 
