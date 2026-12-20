@@ -39,6 +39,12 @@ chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender) => {
     void handleCapture(msg.rect, sender.tab);
     return true;
   }
+
+  if (msg.action === 'OPEN_SIDEPANEL' && sender.tab?.id !== undefined) {
+    void chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
+    return false;
+  }
+
   return false;
 });
 
@@ -118,13 +124,7 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
     const croppedDataUrl = `data:image/png;base64,${btoa(binary)}`;
 
     await chrome.storage.local.set({ croppedDataUrl, lensLoading: false });
-
-    try {
-      await chrome.sidePanel.open({ tabId: tab.id });
-      await setBadge(tab.id, '');
-    } catch {
-      await setBadge(tab.id, '1', '#4285f4');
-    }
+    await setBadge(tab.id, '1', '#4285f4');
 
     const updateMsg: ExtensionMessage = { action: 'UPDATE_LENS', dataUrl: croppedDataUrl };
     chrome.runtime.sendMessage(updateMsg).catch(() => {});
