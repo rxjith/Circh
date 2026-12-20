@@ -17,4 +17,5 @@ export type ExtensionMessage =
   | { action: 'UPDATE_LENS'; dataUrl: string }
   | { action: 'SEARCH_TEXT'; query: string }
   | { action: 'OPEN_SIDEPANEL' }
-  | { action: 'HUD_DOCKED' };
+  | { action: 'HUD_DOCKED' }
+  | { action: 'HUD_SHOW' };
