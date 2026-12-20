@@ -41,7 +41,15 @@ chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender) => {
   }
 
   if (msg.action === 'OPEN_SIDEPANEL' && sender.tab?.id !== undefined) {
-    void chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
+    const tabId = sender.tab.id;
+    void chrome.sidePanel
+      .open({ tabId })
+      .then(() => {
+        void setBadge(tabId, '');
+        const dockedMsg: ExtensionMessage = { action: 'HUD_DOCKED' };
+        chrome.tabs.sendMessage(tabId, dockedMsg).catch(() => {});
+      })
+      .catch(() => {});
     return false;
   }
 

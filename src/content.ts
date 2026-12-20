@@ -27,11 +27,28 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
+interface CirchWindowState {
+  __circhHudBound?: boolean;
+  __circhHudDocked?: boolean;
+  __circhLastSubmitted?: string;
+}
+
+const hudState = window as unknown as CirchWindowState;
+
+function setHudDocked(docked: boolean): void {
+  hudState.__circhHudDocked = docked;
+  const host = document.getElementById(HUD_HOST_ID) as HTMLDivElement | null;
+  if (host && docked) {
+    host.style.display = 'none';
+  }
+}
+
 function ensureHud(): {
   host: HTMLDivElement;
   frame: HTMLIFrameElement;
   statusText: HTMLSpanElement;
   openHud: (loadingText?: string) => void;
+  setLoading: (active: boolean, message?: string) => void;
   submitDataUrl: (dataUrl: string) => Promise<void>;
 } {
   let host = document.getElementById(HUD_HOST_ID) as HTMLDivElement | null;
@@ -42,10 +59,12 @@ function ensureHud(): {
       frame: shadow.getElementById('lens-frame') as HTMLIFrameElement,
       statusText: shadow.getElementById('status-text') as HTMLSpanElement,
       openHud: (loadingText) => {
+        if (hudState.__circhHudDocked) return;
         host!.style.display = 'flex';
         const st = shadow.getElementById('status-text') as HTMLSpanElement;
         if (loadingText) st.textContent = loadingText;
       },
+      setLoading: (active, message) => toggleLoading(shadow, active, message),
       submitDataUrl: (dataUrl) => postToFrame(shadow, dataUrl),
     };
   }
@@ -94,22 +113,34 @@ function ensureHud(): {
       }
       button:hover:not(:disabled) { background: #504945; }
       button.icon { padding: 4px 8px; background: transparent; }
-      button.soon {
-        opacity: 0.6; cursor: not-allowed; font-size: 10px;
-        background: #32302f; color: #a89984; padding: 3px 7px;
-      }
       .subbar {
         display: flex; justify-content: space-between; align-items: center;
         padding: 6px 12px; font-size: 11px; color: #a89984; background: #222425;
       }
-      iframe { flex: 1; width: 100%; border: 0; background: #141617; }
+      .stage {
+        position: relative; flex: 1; width: 100%; overflow: hidden; background: #141617;
+      }
+      iframe { width: 100%; height: 100%; border: 0; background: #141617; display: block; }
+      .loader {
+        position: absolute; inset: 0; display: none; flex-direction: column;
+        align-items: center; justify-content: center; gap: 12px;
+        background: #141617; color: #ebdbb2; z-index: 2;
+      }
+      .loader.active { display: flex; }
+      .spinner {
+        width: 28px; height: 28px; border-radius: 999px;
+        border: 3px solid rgba(138, 180, 248, 0.22);
+        border-top-color: #8ab4f8;
+        animation: spin 0.8s linear infinite;
+      }
+      .loader-label { font-size: 12px; color: #d5c4a1; }
+      @keyframes spin { to { transform: rotate(360deg); } }
     </style>
     <div class="wrap">
       <div class="bar">
         <div class="pill">
           <input id="q" type="text" placeholder="Search Google..." autocomplete="off" />
           <button id="mic" class="icon" title="Voice search">Mic</button>
-          <button id="song" class="soon" disabled title="Song search coming soon">Song · Soon</button>
         </div>
         <button id="dock" title="Open in Chrome side panel">Dock</button>
         <button id="close" title="Close (Esc)">x</button>
@@ -118,7 +149,13 @@ function ensureHud(): {
         <span id="status-text">Circh HUD ready</span>
         <a id="open-tab" href="https://lens.google.com" target="_blank" rel="noopener noreferrer" style="color:#8ab4f8;text-decoration:none;">Tab</a>
       </div>
-      <iframe id="lens-frame" name="circh-hud-frame"></iframe>
+      <div class="stage">
+        <div id="loader" class="loader active">
+          <div class="spinner"></div>
+          <div id="loader-label" class="loader-label">Waiting for selection...</div>
+        </div>
+        <iframe id="lens-frame" name="circh-hud-frame"></iframe>
+      </div>
     </div>
   `;
   document.body.appendChild(host);
@@ -130,11 +167,23 @@ function ensureHud(): {
   const dockBtn = shadow.getElementById('dock') as HTMLButtonElement;
   const closeBtn = shadow.getElementById('close') as HTMLButtonElement;
 
+  frame.addEventListener('load', () => {
+    // Ignore the initial blank frame before any search/upload runs.
+    if (!frame.src && !hudState.__circhLastSubmitted) return;
+    toggleLoading(shadow, false);
+    if (statusText.textContent?.includes('Uploading') || statusText.textContent?.includes('Searching')) {
+      statusText.textContent = 'Results ready';
+    }
+  });
+
   const runTextSearch = (rawQuery: string): void => {
     const trimmed = rawQuery.trim();
     if (!trimmed) return;
-    frame.src = `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+    const url = `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
     statusText.textContent = `Searching "${trimmed}"`;
+    toggleLoading(shadow, true, `Searching "${trimmed}"...`);
+    armLoadTimeout(shadow, statusText);
+    frame.src = url;
   };
 
   input.addEventListener('keydown', (e) => {
@@ -168,6 +217,7 @@ function ensureHud(): {
     };
     rec.onerror = () => {
       statusText.textContent = 'Mic capture failed';
+      toggleLoading(shadow, false);
     };
     rec.onend = () => {
       micBtn.textContent = 'Mic';
@@ -176,6 +226,7 @@ function ensureHud(): {
   });
 
   dockBtn.addEventListener('click', () => {
+    setHudDocked(true);
     const msg: ExtensionMessage = { action: 'OPEN_SIDEPANEL' };
     chrome.runtime.sendMessage(msg).catch(() => {});
   });
@@ -189,22 +240,51 @@ function ensureHud(): {
     frame,
     statusText,
     openHud: (loadingText) => {
+      if (hudState.__circhHudDocked) return;
       host!.style.display = 'flex';
-      if (loadingText) statusText.textContent = loadingText;
+      if (loadingText) {
+        statusText.textContent = loadingText;
+        toggleLoading(shadow, true, loadingText);
+      }
     },
+    setLoading: (active, message) => toggleLoading(shadow, active, message),
     submitDataUrl: (dataUrl) => postToFrame(shadow, dataUrl),
   };
 }
 
-let lastSubmitted = '';
+let loadTimeoutId: number | undefined;
+
+function armLoadTimeout(shadow: ShadowRoot, statusText: HTMLSpanElement): void {
+  window.clearTimeout(loadTimeoutId);
+  loadTimeoutId = window.setTimeout(() => {
+    toggleLoading(shadow, false);
+    statusText.textContent = 'Frame slow or blocked — use Tab or Dock';
+  }, 12000);
+}
+
+function toggleLoading(shadow: ShadowRoot, active: boolean, message?: string): void {
+  const loader = shadow.getElementById('loader') as HTMLDivElement | null;
+  const label = shadow.getElementById('loader-label') as HTMLDivElement | null;
+  if (!active) {
+    window.clearTimeout(loadTimeoutId);
+  }
+  if (label && message) {
+    label.textContent = message;
+  }
+  if (loader) {
+    loader.classList.toggle('active', active);
+  }
+}
 
 async function postToFrame(shadow: ShadowRoot, dataUrl: string): Promise<void> {
-  if (!dataUrl || dataUrl === lastSubmitted) return;
-  lastSubmitted = dataUrl;
+  if (!dataUrl || dataUrl === hudState.__circhLastSubmitted) return;
+  hudState.__circhLastSubmitted = dataUrl;
 
   const frame = shadow.getElementById('lens-frame') as HTMLIFrameElement;
   const statusText = shadow.getElementById('status-text') as HTMLSpanElement;
   statusText.textContent = 'Uploading crop to Lens...';
+  toggleLoading(shadow, true, 'Getting Google Lens results...');
+  armLoadTimeout(shadow, statusText);
 
   const blob = await (await fetch(dataUrl)).blob();
   const file = new File([blob], 'capture.png', { type: 'image/png' });
@@ -227,27 +307,31 @@ async function postToFrame(shadow: ShadowRoot, dataUrl: string): Promise<void> {
   document.body.appendChild(form);
   form.submit();
   form.remove();
-
-  statusText.textContent = 'Lens results';
 }
 
-const win = window as unknown as { __circhHudBound?: boolean };
-if (!win.__circhHudBound) {
-  win.__circhHudBound = true;
+function handleIncomingDataUrl(dataUrl: string): void {
+  if (!dataUrl) return;
+  const hud = ensureHud();
+  if (!hudState.__circhHudDocked) {
+    hud.openHud('Getting Google Lens results...');
+  }
+  void hud.submitDataUrl(dataUrl);
+}
+
+if (!hudState.__circhHudBound) {
+  hudState.__circhHudBound = true;
 
   chrome.runtime.onMessage.addListener((msg: ExtensionMessage) => {
     if (msg.action === 'UPDATE_LENS' && msg.dataUrl) {
-      const hud = ensureHud();
-      hud.openHud();
-      void hud.submitDataUrl(msg.dataUrl);
+      handleIncomingDataUrl(msg.dataUrl);
+    } else if (msg.action === 'HUD_DOCKED') {
+      setHudDocked(true);
     }
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[STORAGE_KEY]?.newValue) {
-      const hud = ensureHud();
-      hud.openHud();
-      void hud.submitDataUrl(changes[STORAGE_KEY].newValue as string);
+      handleIncomingDataUrl(changes[STORAGE_KEY].newValue as string);
     }
   });
 }
@@ -330,6 +414,7 @@ if (!win.__circhHudBound) {
 
     if (maxX - minX < 10 || maxY - minY < 10) return;
 
+    setHudDocked(false);
     const hud = ensureHud();
     hud.openHud('Capturing selection...');
 
