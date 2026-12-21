@@ -1,11 +1,34 @@
 import type { CropRect, ExtensionMessage } from './types';
 
-async function triggerOverlay(tab: chrome.tabs.Tab | undefined): Promise<void> {
-  if (!tab?.id) return;
+interface FrozenFrame {
+  dataUrl: string;
+  capturedAt: number;
+}
+
+const frozenFrames = new Map<number, FrozenFrame>();
+const FROZEN_TTL_MS = 30_000;
+
+async function triggerFrozenOverlay(tab: chrome.tabs.Tab | undefined): Promise<void> {
+  if (!tab?.id || tab.windowId === undefined) return;
+  const tabId = tab.id;
+
+  let frozenDataUrl: string | undefined;
+  try {
+    frozenDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    frozenFrames.set(tabId, { dataUrl: frozenDataUrl, capturedAt: Date.now() });
+  } catch {
+
+  }
+
   await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: { tabId },
     files: ['content.js'],
   });
+
+  if (frozenDataUrl) {
+    const msg: ExtensionMessage = { action: 'FREEZE_FRAME', dataUrl: frozenDataUrl };
+    chrome.tabs.sendMessage(tabId, msg).catch(() => {});
+  }
 }
 
 async function setBadge(tabId: number, text: string, color = '#4285f4'): Promise<void> {
@@ -23,20 +46,26 @@ chrome.action.onClicked.addListener((tab) => {
   if (tab.id !== undefined) {
     void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
   }
-  void triggerOverlay(tab);
+  void triggerFrozenOverlay(tab);
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
   console.log('Circh command fired:', command);
   if (command === 'start-circle') {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    await triggerOverlay(tab);
+    await triggerFrozenOverlay(tab);
   }
 });
 
-chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender) => {
+chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender, sendResponse) => {
   if (msg.action === 'CAPTURE_AND_SEARCH' && sender.tab) {
-    void handleCapture(msg.rect, sender.tab);
+    void handleCapture(msg.rect, sender.tab).finally(() => {
+      try {
+        sendResponse({ ok: true });
+      } catch {
+
+      }
+    });
     return true;
   }
 
@@ -58,17 +87,25 @@ chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender) => {
 
 async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void> {
   if (!tab.id) return;
+  const tabId = tab.id;
 
   try {
     await chrome.storage.local.set({ lensLoading: true });
-    await setBadge(tab.id, '...', '#8ab4f8');
+    await setBadge(tabId, '...', '#8ab4f8');
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const cached = frozenFrames.get(tabId);
+    frozenFrames.delete(tabId);
 
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const isFresh = cached && Date.now() - cached.capturedAt < FROZEN_TTL_MS;
+    let dataUrl = isFresh ? cached.dataUrl : '';
+
+    if (!dataUrl) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    }
 
     const showMsg: ExtensionMessage = { action: 'HUD_SHOW' };
-    chrome.tabs.sendMessage(tab.id, showMsg).catch(() => {});
+    chrome.tabs.sendMessage(tabId, showMsg).catch(() => {});
 
     const fullBlob = await (await fetch(dataUrl)).blob();
     const bitmap = await createImageBitmap(fullBlob);
@@ -136,14 +173,14 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
     const croppedDataUrl = `data:image/png;base64,${btoa(binary)}`;
 
     await chrome.storage.local.set({ croppedDataUrl, lensLoading: false });
-    await setBadge(tab.id, '1', '#4285f4');
+    await setBadge(tabId, '1', '#4285f4');
 
     const updateMsg: ExtensionMessage = { action: 'UPDATE_LENS', dataUrl: croppedDataUrl };
     chrome.runtime.sendMessage(updateMsg).catch(() => {});
   } catch (err) {
     await chrome.storage.local.set({ lensLoading: false }).catch(() => {});
-    await setBadge(tab.id, '!', '#ea4335');
-    chrome.tabs.sendMessage(tab.id, { action: 'HUD_SHOW' } as ExtensionMessage).catch(() => {});
+    await setBadge(tabId, '!', '#ea4335');
+    chrome.tabs.sendMessage(tabId, { action: 'HUD_SHOW' } as ExtensionMessage).catch(() => {});
     console.error('Circh capture failed:', err);
   }
 }

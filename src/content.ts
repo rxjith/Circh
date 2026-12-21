@@ -15,14 +15,19 @@ interface SpeechRecognitionEventLike {
   results: ArrayLike<SpeechRecognitionResultLike>;
 }
 
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
 interface SpeechRecognitionLike {
   lang: string;
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
   start: () => void;
+  abort?: () => void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
@@ -32,6 +37,8 @@ interface CirchWindowState {
   __circhHudDocked?: boolean;
   __circhLastSubmitted?: string;
   __circhPendingCaptureTimer?: number;
+  __circhFrozenDataUrl?: string;
+  __circhRedrawOverlay?: () => void;
 }
 
 const hudState = window as unknown as CirchWindowState;
@@ -53,6 +60,93 @@ function setHudDocked(docked: boolean): void {
   if (docked) {
     clearPendingCaptureTimer();
     hideHud();
+  }
+}
+
+function startVoiceSearch(opts: {
+  input: HTMLInputElement;
+  micBtn: HTMLButtonElement;
+  statusText: HTMLSpanElement;
+  onSearch: (query: string) => void;
+  onStopLoading: () => void;
+}): void {
+  const { input, micBtn, statusText, onSearch, onStopLoading } = opts;
+  const winObj = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  const SpeechRec = winObj.SpeechRecognition || winObj.webkitSpeechRecognition;
+
+  if (!SpeechRec) {
+    statusText.textContent = 'Voice search not supported here';
+    return;
+  }
+
+  let retriedAfterPrompt = false;
+
+  const launch = (): void => {
+    const rec = new SpeechRec();
+    rec.lang = navigator.language || 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    statusText.textContent = 'Listening...';
+    micBtn.textContent = '...';
+
+    rec.onresult = (ev) => {
+      const transcript = ev.results[0]?.[0]?.transcript?.trim() ?? '';
+      input.value = transcript;
+      if (transcript) {
+        onSearch(transcript);
+      } else {
+        statusText.textContent = 'Heard nothing — try again';
+        onStopLoading();
+      }
+    };
+
+    rec.onerror = (ev) => {
+      const code = ev?.error ?? 'unknown';
+      if ((code === 'aborted' || code === 'audio-capture') && !retriedAfterPrompt) {
+        retriedAfterPrompt = true;
+        window.setTimeout(launch, 250);
+        return;
+      }
+
+      onStopLoading();
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        statusText.textContent = 'Mic blocked by site — use Dock or Tab';
+      } else if (code === 'no-speech') {
+        statusText.textContent = 'No speech detected';
+      } else {
+        statusText.textContent = `Mic error (${code})`;
+      }
+    };
+
+    rec.onend = () => {
+      micBtn.textContent = 'Mic';
+    };
+
+    try {
+      rec.start();
+    } catch {
+      micBtn.textContent = 'Mic';
+      onStopLoading();
+      statusText.textContent = 'Mic could not start';
+    }
+  };
+
+  if (navigator.mediaDevices?.getUserMedia) {
+    void navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        stream.getTracks().forEach((t) => t.stop());
+        launch();
+      })
+      .catch(() => {
+        launch();
+      });
+  } else {
+    launch();
   }
 }
 
@@ -205,36 +299,13 @@ function ensureHud(): {
   });
 
   micBtn.addEventListener('click', () => {
-    const winObj = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const SpeechRec = winObj.SpeechRecognition || winObj.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      statusText.textContent = 'Voice search unavailable on this page';
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = navigator.language || 'en-US';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    statusText.textContent = 'Listening...';
-    micBtn.textContent = '...';
-
-    rec.onresult = (ev) => {
-      const transcript = ev.results[0]?.[0]?.transcript ?? '';
-      input.value = transcript;
-      runTextSearch(transcript);
-    };
-    rec.onerror = () => {
-      statusText.textContent = 'Mic capture failed';
-      toggleLoading(shadow, false);
-    };
-    rec.onend = () => {
-      micBtn.textContent = 'Mic';
-    };
-    rec.start();
+    startVoiceSearch({
+      input,
+      micBtn,
+      statusText,
+      onSearch: runTextSearch,
+      onStopLoading: () => toggleLoading(shadow, false),
+    });
   });
 
   dockBtn.addEventListener('click', () => {
@@ -337,7 +408,10 @@ if (!hudState.__circhHudBound) {
   hudState.__circhHudBound = true;
 
   chrome.runtime.onMessage.addListener((msg: ExtensionMessage) => {
-    if (msg.action === 'HUD_SHOW') {
+    if (msg.action === 'FREEZE_FRAME' && msg.dataUrl) {
+      hudState.__circhFrozenDataUrl = msg.dataUrl;
+      hudState.__circhRedrawOverlay?.();
+    } else if (msg.action === 'HUD_SHOW') {
       clearPendingCaptureTimer();
       if (!hudState.__circhHudDocked) {
         ensureHud().openHud('Getting Google Lens results...');
@@ -361,6 +435,7 @@ if (!hudState.__circhHudBound) {
 
   clearPendingCaptureTimer();
   hideHud();
+  hudState.__circhFrozenDataUrl = undefined;
 
   const canvas: HTMLCanvasElement = document.createElement('canvas');
   canvas.id = 'circh-overlay';
@@ -374,7 +449,7 @@ if (!hudState.__circhHudBound) {
     height: '100vh',
     zIndex: '2147483646',
     cursor: 'crosshair',
-    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    backgroundColor: '#141617',
   });
   document.body.appendChild(canvas);
 
@@ -386,8 +461,55 @@ if (!hudState.__circhHudBound) {
 
   let drawing = false;
   let points: Point[] = [];
+  let frozenImg: HTMLImageElement | null = null;
+
+  const drawStrokePath = (): void => {
+    if (points.length === 0) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.strokeStyle = '#8ab4f8';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#4285f4';
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const renderOverlay = (): void => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (frozenImg && frozenImg.complete && frozenImg.naturalWidth > 0) {
+      ctx.drawImage(frozenImg, 0, 0, canvas.width, canvas.height);
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawStrokePath();
+  };
+
+  const syncFrozenImage = (): void => {
+    const src = hudState.__circhFrozenDataUrl;
+    if (!src) {
+      renderOverlay();
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      frozenImg = img;
+      renderOverlay();
+    };
+    img.src = src;
+  };
+
+  hudState.__circhRedrawOverlay = syncFrozenImage;
+  renderOverlay();
 
   const cleanup = (): void => {
+    hudState.__circhRedrawOverlay = undefined;
     window.removeEventListener('keydown', onKeyDown);
     canvas.remove();
   };
@@ -404,21 +526,13 @@ if (!hudState.__circhHudBound) {
     hideHud();
     drawing = true;
     points = [{ x: e.clientX, y: e.clientY }];
-    ctx.beginPath();
-    ctx.moveTo(e.clientX, e.clientY);
-    ctx.strokeStyle = '#8ab4f8';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.shadowColor = '#4285f4';
-    ctx.shadowBlur = 12;
+    renderOverlay();
   });
 
   canvas.addEventListener('mousemove', (e: MouseEvent) => {
     if (!drawing) return;
     points.push({ x: e.clientX, y: e.clientY });
-    ctx.lineTo(e.clientX, e.clientY);
-    ctx.stroke();
+    renderOverlay();
   });
 
   canvas.addEventListener('mouseup', () => {
