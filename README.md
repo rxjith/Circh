@@ -1,4 +1,6 @@
-# Circh
+<p align="center">
+  <img src="assets/readme-banner.png" alt="Circh — Circh anything. Find everything." width="720" />
+</p>
 
 ever wanted to circle to search something on your computer? 
 say less. CIRCHE whatever you want, whenever you want and know exactly what you want.
