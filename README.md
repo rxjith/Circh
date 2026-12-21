@@ -12,7 +12,7 @@ just hit `Alt + Shift + S` or tap on *Cirche* on the extension bar and go about 
 
 ## Install (Packed)
 1. Download the packaged extension from [![Release](https://img.shields.io/github/v/release/rxjith/cirche)](https://github.com/rxjith/cirche/releases/latest)
-2. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, and select the downloaded folder and *BAM* YOU'RE ALL SET!.
+2. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, extract contents from zip file, select the extracted folder and *BAM* YOU'RE ALL SET!.
 
 ## Install (Unpacked)
 1. Install dependencies and build:
@@ -21,7 +21,7 @@ just hit `Alt + Shift + S` or tap on *Cirche* on the extension bar and go about 
    npm run build
    ```
 2. Generate the extension icons (`16`, `32`, `48`, `128`) into `public/icons/` (or `dist/icons/`) before/after building so `manifest.json` resolves them.
-3. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, and select the downloaded folder and *BAM* YOU'RE ALL SET!.
+3. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, extract contents from zip file, select the extracted folder and *BAM* YOU'RE ALL SET!.
 
 ## Notes
 - Just a reminder that *Circh* only works on Chromium based browsers (tested on chrome & brave), idk about others, support will be rolled out for others depending on demand.
