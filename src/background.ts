@@ -17,7 +17,7 @@ async function triggerFrozenOverlay(tab: chrome.tabs.Tab | undefined): Promise<v
     frozenDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     frozenFrames.set(tabId, { dataUrl: frozenDataUrl, capturedAt: Date.now() });
   } catch {
-
+    // Restricted pages (e.g. chrome://) cannot be captured.
   }
 
   await chrome.scripting.executeScript({
@@ -38,7 +38,7 @@ async function setBadge(tabId: number, text: string, color = '#4285f4'): Promise
       await chrome.action.setBadgeBackgroundColor({ tabId, color });
     }
   } catch {
-
+    // Ignore if badge API isn't available.
   }
 }
 
@@ -50,7 +50,6 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
-  console.log('Circh command fired:', command);
   if (command === 'start-circle') {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     await triggerFrozenOverlay(tab);
@@ -59,27 +58,19 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 chrome.runtime.onMessage.addListener((msg: ExtensionMessage, sender, sendResponse) => {
   if (msg.action === 'CAPTURE_AND_SEARCH' && sender.tab) {
-    void handleCapture(msg.rect, sender.tab).finally(() => {
+    const tab = sender.tab;
+    if (tab.id !== undefined) {
+      // Open synchronously within the capture message turn while user gesture context is still active.
+      void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    }
+    void handleCapture(msg.rect, tab).finally(() => {
       try {
         sendResponse({ ok: true });
       } catch {
-
+        // Channel already closed.
       }
     });
     return true;
-  }
-
-  if (msg.action === 'OPEN_SIDEPANEL' && sender.tab?.id !== undefined) {
-    const tabId = sender.tab.id;
-    void chrome.sidePanel
-      .open({ tabId })
-      .then(() => {
-        void setBadge(tabId, '');
-        const dockedMsg: ExtensionMessage = { action: 'HUD_DOCKED' };
-        chrome.tabs.sendMessage(tabId, dockedMsg).catch(() => {});
-      })
-      .catch(() => {});
-    return false;
   }
 
   return false;
@@ -103,9 +94,6 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
       await new Promise((resolve) => setTimeout(resolve, 50));
       dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     }
-
-    const showMsg: ExtensionMessage = { action: 'HUD_SHOW' };
-    chrome.tabs.sendMessage(tabId, showMsg).catch(() => {});
 
     const fullBlob = await (await fetch(dataUrl)).blob();
     const bitmap = await createImageBitmap(fullBlob);
@@ -180,7 +168,6 @@ async function handleCapture(rect: CropRect, tab: chrome.tabs.Tab): Promise<void
   } catch (err) {
     await chrome.storage.local.set({ lensLoading: false }).catch(() => {});
     await setBadge(tabId, '!', '#ea4335');
-    chrome.tabs.sendMessage(tabId, { action: 'HUD_SHOW' } as ExtensionMessage).catch(() => {});
     console.error('Circh capture failed:', err);
   }
 }
