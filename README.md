@@ -11,7 +11,7 @@ say less. CIRCHE whatever you want, whenever you want and know exactly what you 
 just hit `Alt + Shift + S` or tap on *Cirche* on the extension bar and go about selecting whatever you want!
 
 ## Install (Packed)
-1. Download the packaged extension from ![Release](https://github.com/rxjith/Circh/releases/latest)
+1. Download the packaged extension from [release](https://github.com/rxjith/Circh/releases/latest)
 2. Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, click **Load unpacked**, extract contents from zip file, select the extracted folder and *BAM* YOU'RE ALL SET!.
 
 ## Install (Unpacked)
